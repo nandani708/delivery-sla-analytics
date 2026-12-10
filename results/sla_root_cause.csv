@@ -1,0 +1,3 @@
+root_cause,late_orders,pct_of_late_orders,avg_seller_dispatch_days,avg_carrier_transit_days,avg_days_late
+Seller on time -> carrier transit delay,4719,72.2,2.5,31.6,10.9
+Seller missed ship deadline,1814,27.8,13.4,18.3,9.8

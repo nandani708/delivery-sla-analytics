@@ -1,0 +1,8 @@
+check_name,failing_rows
+orders: duplicate order_id,0
+orders: delivered but no delivery timestamp,8
+orders: delivered before purchase (impossible),0
+orders: handed to carrier before approval,1359
+orders: delivered to customer before carrier pickup,23
+reviews: orders with more than one review,547
+products: missing category,610
