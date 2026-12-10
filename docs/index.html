@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delivery SLA &amp; Order Defect Dashboard</title>
+<style>
+.viz-root{
+  color-scheme: light;
+  --surface-0:#f6f6f4; --surface-1:#ffffff; --border:#e4e4e0;
+  --text-primary:#191919; --text-secondary:#666666; --grid:#ececea;
+  --series-1:#257de0; --series-2:#f47230; --ref:#8a8a8a;
+}
+@media (prefers-color-scheme: dark){
+  :root:where(:not([data-theme="light"])) .viz-root{
+    color-scheme: dark;
+    --surface-0:#111111; --surface-1:#191919; --border:#2e2e2e;
+    --text-primary:#efefef; --text-secondary:#9c9c9c; --grid:#2a2a2a;
+    --series-1:#338ced; --series-2:#e76624; --ref:#8a8a8a;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0}
+.viz-root{background:var(--surface-0);color:var(--text-primary);
+  font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;min-height:100vh;padding:28px}
+.wrap{max-width:1180px;margin:0 auto}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:var(--text-secondary);margin:0 0 22px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px}
+.card{background:var(--surface-1);border:1px solid var(--border);border-radius:10px;padding:16px 18px}
+.kpi .l{color:var(--text-secondary);font-size:12.5px}
+.kpi .v{font-size:28px;font-weight:650;letter-spacing:-.5px;margin:2px 0}
+.kpi .n{color:var(--text-secondary);font-size:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:12px}
+.card h2{font-size:15px;margin:0 0 2px}
+.card p.d{color:var(--text-secondary);font-size:12.5px;margin:0 0 10px}
+.insight{font-size:12.5px;margin:8px 0 0;color:var(--text-primary)}
+svg{display:block;width:100%;height:auto;overflow:visible}
+svg text{fill:var(--text-secondary);font-size:11px}
+svg .val{fill:var(--text-primary);font-weight:600;paint-order:stroke;stroke:var(--surface-1);stroke-width:3px}
+.hit{fill:transparent;cursor:default}
+#tip{position:fixed;pointer-events:none;background:var(--surface-1);color:var(--text-primary);
+  border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12px;
+  box-shadow:0 4px 14px rgba(0,0,0,.12);opacity:0;transition:opacity .08s;z-index:5;white-space:nowrap}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--text-secondary);margin-bottom:6px}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+footer{color:var(--text-secondary);font-size:12px;margin-top:18px}
+a{color:var(--series-1)}
+</style>
+</head>
+<body class="viz-root">
+<div class="wrap">
+  <h1>Delivery SLA &amp; Order Defect Analytics</h1>
+  <p class="sub">~96K delivered marketplace orders (Olist, Brazil, 2016&ndash;2018) &middot; all figures computed in SQL (DuckDB) &middot; hover any mark for detail</p>
+  <div class="kpis" id="kpis"></div>
+  <div class="grid">
+    <div class="card"><h2>SLA breach rate by month</h2><p class="d">% of orders delivered after the promised date; dashed line = overall average</p><div id="c-month"></div>
+      <p class="insight">Breaches spike in the Black Friday month (Nov&nbsp;2017) and in Feb&ndash;Mar 2018, the worst stretch on record.</p></div>
+    <div class="card"><h2>Late seller handover drives breaches</h2><p class="d">SLA breach rate by whether the seller met its shipping deadline</p><div id="c-hand"></div>
+      <p class="insight">A late handover makes a late delivery ~3.9&times; more likely; fixing it would avoid ~20% of all late orders.</p></div>
+    <div class="card"><h2>Lateness destroys ratings</h2><p class="d">Average review score by days delivered vs promise</p><div id="c-bucket"></div>
+      <p class="insight">Ratings fall with every extra day late: from 4.3&#9733; for early orders to 1.7&#9733; at 8+ days late.</p></div>
+    <div class="card"><h2>Seller breach rate by decile</h2><p class="d">Sellers with 30+ orders, ranked into 10 groups (10 = worst)</p><div id="c-dec"></div>
+      <p class="insight" id="conc-note"></p></div>
+    <div class="card"><h2>SLA breach rate by destination state</h2><p class="d">States with 500+ orders; dashed line = overall average</p><div id="c-state"></div></div>
+    <div class="card"><h2>Freight cost as % of order value</h2><p class="d">Last-mile is both slower and costlier in distant states</p><div id="c-freight"></div></div>
+  </div>
+  <footer>Data: <a href="https://github.com/olist/work-at-olist-data">Olist public e-commerce dataset</a> (MIT). Queries and result tables: see <code>sql/</code> and <code>results/</code> in this repo.</footer>
+</div>
+<div id="tip"></div>
+<script>
+const D = {"kpis": [{"label": "SLA breach rate", "value": "6.8%", "note": "96,432 delivered orders"}, {"label": "Order defect rate", "value": "15.3%", "note": "late or rated 1-2 stars"}, {"label": "Avg delivery time", "value": "12.6 d", "note": "vs 24.4 d promised"}, {"label": "GMV on defective orders", "value": "17.6%", "note": "R$ 2.33M"}, {"label": "Late orders avoidable", "value": "20.6%", "note": "~1,347 orders if seller handover fixed"}], "national": 6.77, "monthly": [{"month": "2017-01-01", "sla_breach_pct": 2.95, "orders": 747}, {"month": "2017-02-01", "sla_breach_pct": 2.99, "orders": 1639}, {"month": "2017-03-01", "sla_breach_pct": 4.56, "orders": 2545}, {"month": "2017-04-01", "sla_breach_pct": 6.56, "orders": 2303}, {"month": "2017-05-01", "sla_breach_pct": 2.99, "orders": 3544}, {"month": "2017-06-01", "sla_breach_pct": 3.03, "orders": 3134}, {"month": "2017-07-01", "sla_breach_pct": 2.8, "orders": 3861}, {"month": "2017-08-01", "sla_breach_pct": 2.91, "orders": 4191}, {"month": "2017-09-01", "sla_breach_pct": 4.36, "orders": 4149}, {"month": "2017-10-01", "sla_breach_pct": 4.18, "orders": 4478}, {"month": "2017-11-01", "sla_breach_pct": 12.4, "orders": 7288}, {"month": "2017-12-01", "sla_breach_pct": 7.46, "orders": 5513}, {"month": "2018-01-01", "sla_breach_pct": 5.7, "orders": 7069}, {"month": "2018-02-01", "sla_breach_pct": 14.13, "orders": 6555}, {"month": "2018-03-01", "sla_breach_pct": 18.96, "orders": 7003}, {"month": "2018-04-01", "sla_breach_pct": 4.5, "orders": 6798}, {"month": "2018-05-01", "sla_breach_pct": 6.56, "orders": 6749}, {"month": "2018-06-01", "sla_breach_pct": 1.16, "orders": 6096}, {"month": "2018-07-01", "sla_breach_pct": 3.38, "orders": 6156}, {"month": "2018-08-01", "sla_breach_pct": 6.19, "orders": 6351}], "state": [{"customer_state": "MA", "sla_breach_pct": 17.46, "orders": 716}, {"customer_state": "CE", "sla_breach_pct": 13.77, "orders": 1278}, {"customer_state": "BA", "sla_breach_pct": 12.16, "orders": 3256}, {"customer_state": "RJ", "sla_breach_pct": 12.11, "orders": 12347}, {"customer_state": "PA", "sla_breach_pct": 11.21, "orders": 946}, {"customer_state": "ES", "sla_breach_pct": 10.73, "orders": 1995}, {"customer_state": "PB", "sla_breach_pct": 10.44, "orders": 517}, {"customer_state": "MS", "sla_breach_pct": 9.7, "orders": 701}, {"customer_state": "PE", "sla_breach_pct": 9.6, "orders": 1593}, {"customer_state": "SC", "sla_breach_pct": 8.21, "orders": 3544}, {"customer_state": "GO", "sla_breach_pct": 6.54, "orders": 1957}, {"customer_state": "RS", "sla_breach_pct": 6.09, "orders": 5341}, {"customer_state": "MT", "sla_breach_pct": 5.98, "orders": 886}, {"customer_state": "DF", "sla_breach_pct": 5.67, "orders": 2080}, {"customer_state": "MG", "sla_breach_pct": 4.57, "orders": 11346}, {"customer_state": "SP", "sla_breach_pct": 4.49, "orders": 40474}, {"customer_state": "PR", "sla_breach_pct": 4.04, "orders": 4923}], "bucket": [{"bucket": "1) 7+ days early", "avg_review_score": 4.31, "orders": 75707}, {"bucket": "2) 0-6 days early", "avg_review_score": 4.17, "orders": 13699}, {"bucket": "3) 1-3 days late", "avg_review_score": 3.29, "orders": 1852}, {"bucket": "4) 4-7 days late", "avg_review_score": 2.1, "orders": 1747}, {"bucket": "5) 8+ days late", "avg_review_score": 1.7, "orders": 2781}], "handover": [{"seller_handover": "Seller late to hand over", "sla_breach_pct": 20.87, "orders": 8690}, {"seller_handover": "Seller on time", "sla_breach_pct": 5.38, "orders": 87742}], "decile": [{"breach_decile": 1, "avg_breach_pct": 0.3, "sellers": 63}, {"breach_decile": 2, "avg_breach_pct": 2.1, "sellers": 63}, {"breach_decile": 3, "avg_breach_pct": 3.1, "sellers": 63}, {"breach_decile": 4, "avg_breach_pct": 4.0, "sellers": 63}, {"breach_decile": 5, "avg_breach_pct": 5.0, "sellers": 63}, {"breach_decile": 6, "avg_breach_pct": 6.1, "sellers": 63}, {"breach_decile": 7, "avg_breach_pct": 7.5, "sellers": 63}, {"breach_decile": 8, "avg_breach_pct": 9.2, "sellers": 62}, {"breach_decile": 9, "avg_breach_pct": 11.3, "sellers": 62}, {"breach_decile": 10, "avg_breach_pct": 17.0, "sellers": 62}], "freight": [{"customer_state": "MA", "freight_pct_of_value": 26.3, "orders": 716}, {"customer_state": "PE", "freight_pct_of_value": 22.8, "orders": 1593}, {"customer_state": "PB", "freight_pct_of_value": 22.4, "orders": 517}, {"customer_state": "PA", "freight_pct_of_value": 21.5, "orders": 946}, {"customer_state": "CE", "freight_pct_of_value": 21.3, "orders": 1278}, {"customer_state": "BA", "freight_pct_of_value": 19.8, "orders": 3256}, {"customer_state": "MT", "freight_pct_of_value": 19.1, "orders": 886}, {"customer_state": "GO", "freight_pct_of_value": 18.3, "orders": 1957}, {"customer_state": "ES", "freight_pct_of_value": 18.3, "orders": 1995}, {"customer_state": "RS", "freight_pct_of_value": 18.2, "orders": 5341}, {"customer_state": "PR", "freight_pct_of_value": 17.4, "orders": 4923}, {"customer_state": "SC", "freight_pct_of_value": 17.4, "orders": 3544}, {"customer_state": "MG", "freight_pct_of_value": 17.2, "orders": 11346}, {"customer_state": "RJ", "freight_pct_of_value": 16.8, "orders": 12347}, {"customer_state": "DF", "freight_pct_of_value": 16.8, "orders": 2080}, {"customer_state": "MS", "freight_pct_of_value": 16.4, "orders": 701}, {"customer_state": "SP", "freight_pct_of_value": 13.9, "orders": 40474}], "conc": {"orders": 6.4, "late": 15.6}};
+const css = n => getComputedStyle(document.querySelector('.viz-root')).getPropertyValue(n).trim();
+const tip = document.getElementById('tip');
+function showTip(e, html){ tip.innerHTML = html; tip.style.opacity = 1;
+  const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8);
+  tip.style.left = x + 'px'; tip.style.top = (e.clientY - tip.offsetHeight - 10) + 'px'; }
+function hideTip(){ tip.style.opacity = 0; }
+const NS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs, parent){ const n = document.createElementNS(NS, tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]); if (parent) parent.appendChild(n); return n; }
+function svgRoot(id, w, h){ const s = el('svg', {viewBox:`0 0 ${w} ${h}`, role:'img'}); document.getElementById(id).appendChild(s); return s; }
+// rounded-top bar path anchored to baseline (4px radius at the data end)
+function barPath(x, y, w, h, horiz){ const r = Math.min(4, (horiz ? h : w) / 2, horiz ? w : h);
+  if (horiz) return `M${x},${y}H${x+w-r}Q${x+w},${y} ${x+w},${y+r}V${y+h-r}Q${x+w},${y+h} ${x+w-r},${y+h}H${x}Z`;
+  return `M${x},${y+h}V${y+r}Q${x},${y} ${x+r},${y}H${x+w-r}Q${x+w},${y} ${x+w},${y+r}V${y+h}Z`; }
+
+// KPI tiles
+document.getElementById('kpis').innerHTML = D.kpis.map(k =>
+  `<div class="card kpi"><div class="l">${k.label}</div><div class="v">${k.value}</div><div class="n">${k.note}</div></div>`).join('');
+
+// Vertical bar chart
+function vbar(id, rows, lab, val, fmt, tipf, opts = {}){
+  const W = 520, H = 230, m = {l:34, r:8, t:18, b:opts.bottom || 34};
+  const s = svgRoot(id, W, H), iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const max = opts.max || Math.max(...rows.map(r => r[val])) * 1.15;
+  const ticks = opts.ticks || 4;
+  for (let i = 0; i <= ticks; i++){ const v = max * i / ticks, y = m.t + ih - ih * v / max;
+    el('line', {x1:m.l, x2:W-m.r, y1:y, y2:y, stroke:css('--grid')}, s);
+    el('text', {x:m.l-6, y:y+3.5, 'text-anchor':'end'}, s).textContent = opts.tickFmt ? opts.tickFmt(v) : Math.round(v); }
+  const bw = iw / rows.length, gap = Math.max(2, bw * 0.28);
+  rows.forEach((r, i) => { const h = ih * r[val] / max, x = m.l + i * bw + gap / 2, y = m.t + ih - h;
+    el('path', {d:barPath(x, y, bw - gap, h, false), fill: (opts.color && opts.color(r)) || css('--series-1')}, s);
+    el('text', {x:x + (bw-gap)/2, y:y - 5, 'text-anchor':'middle', class:'val'}, s).textContent = fmt(r[val]);
+    const lt = el('text', {x:x + (bw-gap)/2, y:H - m.b + 15, 'text-anchor':'middle'}, s); lt.textContent = r[lab];
+    const hit = el('rect', {x:m.l + i*bw, y:m.t, width:bw, height:ih + 4, class:'hit'}, s);
+    hit.addEventListener('mousemove', e => showTip(e, tipf(r))); hit.addEventListener('mouseleave', hideTip); });
+}
+
+// Horizontal bar chart with optional reference line
+function hbar(id, rows, lab, val, fmt, tipf, ref){
+  const rowH = 20, W = 520, m = {l:34, r:44, t:6, b:20}, H = m.t + m.b + rows.length * rowH;
+  const s = svgRoot(id, W, H), iw = W - m.l - m.r;
+  const max = Math.max(...rows.map(r => r[val])) * 1.05;
+  if (ref != null){ const x = m.l + iw * ref / max;
+    el('line', {x1:x, x2:x, y1:m.t, y2:H - m.b + 4, stroke:css('--ref'), 'stroke-dasharray':'4 3', 'stroke-width':1.5}, s);
+    el('text', {x, y:H - 4, 'text-anchor':'middle'}, s).textContent = `avg ${fmt(ref)}`; }
+  rows.forEach((r, i) => { const y = m.t + i * rowH, w = iw * r[val] / max;
+    el('path', {d:barPath(m.l, y + 3, w, rowH - 6, true), fill:css('--series-1')}, s);
+    el('text', {x:m.l - 6, y:y + rowH/2 + 3.5, 'text-anchor':'end'}, s).textContent = r[lab];
+    el('text', {x:m.l + w + 5, y:y + rowH/2 + 3.5, class:'val'}, s).textContent = fmt(r[val]);
+    const hit = el('rect', {x:0, y, width:W, height:rowH, class:'hit'}, s);
+    hit.addEventListener('mousemove', e => showTip(e, tipf(r))); hit.addEventListener('mouseleave', hideTip); });
+}
+
+// Line chart with crosshair tooltip
+function line(id, rows){
+  const W = 520, H = 230, m = {l:34, r:12, t:14, b:34}, s = svgRoot(id, W, H);
+  const iw = W - m.l - m.r, ih = H - m.t - m.b, max = 20;
+  for (let v = 0; v <= max; v += 5){ const y = m.t + ih - ih * v / max;
+    el('line', {x1:m.l, x2:W-m.r, y1:y, y2:y, stroke:css('--grid')}, s);
+    el('text', {x:m.l-6, y:y+3.5, 'text-anchor':'end'}, s).textContent = v + '%'; }
+  const X = i => m.l + iw * i / (rows.length - 1), Y = v => m.t + ih - ih * v / max;
+  const yr = Y(D.national);
+  el('line', {x1:m.l, x2:W-m.r, y1:yr, y2:yr, stroke:css('--ref'), 'stroke-dasharray':'4 3', 'stroke-width':1.5}, s);
+  el('path', {d:rows.map((r, i) => `${i ? 'L' : 'M'}${X(i)},${Y(r.sla_breach_pct)}`).join(''),
+              fill:'none', stroke:css('--series-1'), 'stroke-width':2, 'stroke-linejoin':'round'}, s);
+  rows.forEach((r, i) => { if (i % 3 === 0) {
+    const d = new Date(r.month); el('text', {x:X(i), y:H - m.b + 16, 'text-anchor':'middle'}, s)
+      .textContent = d.toLocaleString('en', {month:'short', year:'2-digit', timeZone:'UTC'}); } });
+  const peak = rows.reduce((a, b) => b.sla_breach_pct > a.sla_breach_pct ? b : a), pi = rows.indexOf(peak);
+  el('text', {x:X(pi), y:Y(peak.sla_breach_pct) - 7, 'text-anchor':'middle', class:'val'}, s).textContent = peak.sla_breach_pct.toFixed(1) + '%';
+  const cross = el('line', {y1:m.t, y2:m.t + ih, stroke:css('--ref'), opacity:0}, s);
+  const dot = el('circle', {r:5, fill:css('--series-1'), stroke:css('--surface-1'), 'stroke-width':2, opacity:0}, s);
+  const hit = el('rect', {x:m.l, y:m.t, width:iw, height:ih, class:'hit'}, s);
+  hit.addEventListener('mousemove', e => { const b = s.getBoundingClientRect();
+    const px = (e.clientX - b.left) * W / b.width, i = Math.max(0, Math.min(rows.length - 1, Math.round((px - m.l) / iw * (rows.length - 1))));
+    const r = rows[i]; cross.setAttribute('x1', X(i)); cross.setAttribute('x2', X(i)); cross.setAttribute('opacity', 1);
+    dot.setAttribute('cx', X(i)); dot.setAttribute('cy', Y(r.sla_breach_pct)); dot.setAttribute('opacity', 1);
+    const d = new Date(r.month).toLocaleString('en', {month:'long', year:'numeric', timeZone:'UTC'});
+    showTip(e, `<b>${d}</b><br>Breach rate: ${r.sla_breach_pct.toFixed(2)}%<br>Orders: ${r.orders.toLocaleString()}`); });
+  hit.addEventListener('mouseleave', () => { hideTip(); cross.setAttribute('opacity', 0); dot.setAttribute('opacity', 0); });
+}
+
+line('c-month', D.monthly);
+vbar('c-hand', D.handover.map(r => ({...r, lab: r.seller_handover === 'Seller on time' ? 'Seller on time' : 'Seller late to hand over'})),
+  'lab', 'sla_breach_pct', v => v.toFixed(1) + '%',
+  r => `<b>${r.lab}</b><br>Breach rate: ${r.sla_breach_pct.toFixed(2)}%<br>Orders: ${r.orders.toLocaleString()}`,
+  {max:25, ticks:5, tickFmt: v => v + '%'});
+vbar('c-bucket', D.bucket.map(r => ({...r, lab: r.bucket.slice(3)})), 'lab', 'avg_review_score', v => v.toFixed(2),
+  r => `<b>${r.lab}</b><br>Avg rating: ${r.avg_review_score.toFixed(2)} &#9733;<br>Orders: ${r.orders.toLocaleString()}`,
+  {max:5, ticks:5, tickFmt: v => v.toFixed(0)});
+vbar('c-dec', D.decile, 'breach_decile', 'avg_breach_pct', v => v.toFixed(1),
+  r => `<b>Decile ${r.breach_decile}</b><br>Avg breach rate: ${r.avg_breach_pct.toFixed(1)}%<br>Sellers: ${r.sellers}`,
+  {max:20, ticks:4, tickFmt: v => v + '%'});
+document.getElementById('conc-note').textContent =
+  `The worst 10% of sellers carry ${D.conc.orders}% of orders but ${D.conc.late}% of late orders.`;
+hbar('c-state', D.state, 'customer_state', 'sla_breach_pct', v => v.toFixed(1) + '%',
+  r => `<b>${r.customer_state}</b><br>Breach rate: ${r.sla_breach_pct.toFixed(2)}%<br>Orders: ${r.orders.toLocaleString()}`, D.national);
+hbar('c-freight', D.freight, 'customer_state', 'freight_pct_of_value', v => v.toFixed(1) + '%',
+  r => `<b>${r.customer_state}</b><br>Freight: ${r.freight_pct_of_value.toFixed(1)}% of order value<br>Orders: ${r.orders.toLocaleString()}`);
+</script>
+</body>
+</html>
